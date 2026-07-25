@@ -308,6 +308,10 @@ function getSemanaLabel(inicio, fim) {
 function getDiaLabel(data) {
   return new Date(data + "T12:00:00").toLocaleDateString("pt-PT", { weekday: "long", day: "2-digit", month: "2-digit", year: "numeric" });
 }
+function getMesLabel(data) {
+  const label = new Date(data + "T12:00:00").toLocaleDateString("pt-PT", { month: "long", year: "numeric" });
+  return label.charAt(0).toUpperCase() + label.slice(1);
+}
 function getFimDia() {
   const d = new Date();
   d.setHours(0, 0, 0, 0);
@@ -605,6 +609,7 @@ function RelatoriosTab({ restaurant, showToast }) {
 function ArquivoPedidosTab({ restaurant, showToast }) {
   const [arquivos, setArquivos] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [expandedMes, setExpandedMes] = useState(null);
   const [expandedSemana, setExpandedSemana] = useState(null);
   const [expandedDia, setExpandedDia] = useState(null);
 
@@ -612,15 +617,24 @@ function ArquivoPedidosTab({ restaurant, showToast }) {
     if (!restaurant) return; setLoading(true);
     try {
       const a = await sbFetch(`arquivo_pedidos_diario?restaurant_id=eq.${restaurant.id}&select=*&order=data_arquivo.desc`);
-      const porSemana = {};
+      const porMes = {};
       for (const d of (a || [])) {
-        const key = d.semana_inicio;
-        if (!porSemana[key]) porSemana[key] = { semana_label: d.semana_label, semana_inicio: d.semana_inicio, dias: [], total_vendas: 0, total_pedidos: 0 };
-        porSemana[key].dias.push(d);
-        porSemana[key].total_vendas += Number(d.total_vendas || 0);
-        porSemana[key].total_pedidos += d.total_pedidos || 0;
+        const mesKey = d.data_arquivo.slice(0, 7);
+        if (!porMes[mesKey]) porMes[mesKey] = { mes_key: mesKey, mes_label: getMesLabel(d.data_arquivo), semanas: {}, total_vendas: 0, total_pedidos: 0, total_dias: 0 };
+        const mes = porMes[mesKey];
+        mes.total_vendas += Number(d.total_vendas || 0);
+        mes.total_pedidos += d.total_pedidos || 0;
+        mes.total_dias += 1;
+        const semKey = d.semana_inicio;
+        if (!mes.semanas[semKey]) mes.semanas[semKey] = { semana_label: d.semana_label, semana_inicio: d.semana_inicio, dias: [], total_vendas: 0, total_pedidos: 0 };
+        mes.semanas[semKey].dias.push(d);
+        mes.semanas[semKey].total_vendas += Number(d.total_vendas || 0);
+        mes.semanas[semKey].total_pedidos += d.total_pedidos || 0;
       }
-      setArquivos(Object.values(porSemana).sort((a, b) => b.semana_inicio.localeCompare(a.semana_inicio)));
+      const meses = Object.values(porMes)
+        .map(m => ({ ...m, semanas: Object.values(m.semanas).sort((a, b) => b.semana_inicio.localeCompare(a.semana_inicio)) }))
+        .sort((a, b) => b.mes_key.localeCompare(a.mes_key));
+      setArquivos(meses);
     } catch (e) { showToast(e.message, "error"); } finally { setLoading(false); }
   }, [restaurant]);
 
@@ -631,7 +645,7 @@ function ArquivoPedidosTab({ restaurant, showToast }) {
 
   return (
     <div style={{ animation: "fadeIn .4s ease" }}>
-      <Topbar title="Arquivo de Pedidos" subtitle="Pedidos organizados por semana → dia" restaurant={restaurant} />
+      <Topbar title="Arquivo de Pedidos" subtitle="Pedidos organizados por mês → semana → dia" restaurant={restaurant} />
       {loading ? <Spinner /> : arquivos.length === 0 ? (
         <Card style={{ padding: 60, textAlign: "center" }}>
           <Icon name="folder" size={40} color={C.textMuted} />
@@ -640,7 +654,30 @@ function ArquivoPedidosTab({ restaurant, showToast }) {
         </Card>
       ) : (
         <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-          {arquivos.map(semana => (
+          {arquivos.map(mes => (
+            <Card key={mes.mes_key} style={{ overflow: "hidden", border: `1px solid ${C.gold}30` }}>
+              <div style={{ padding: "18px 20px", display: "flex", alignItems: "center", justifyContent: "space-between", cursor: "pointer", background: expandedMes === mes.mes_key ? C.surface2 : "transparent" }} onClick={() => setExpandedMes(expandedMes === mes.mes_key ? null : mes.mes_key)}>
+                <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+                  <div style={{ width: 44, height: 44, borderRadius: 12, background: C.gold + "20", border: `1px solid ${C.gold}30`, display: "flex", alignItems: "center", justifyContent: "center" }}>
+                    <Icon name={expandedMes === mes.mes_key ? "folderOpen" : "folder"} size={20} color={C.gold} />
+                  </div>
+                  <div>
+                    <p style={{ margin: "0 0 4px", fontWeight: 800, color: C.textMain, fontSize: 16, textTransform: "capitalize" }}>{mes.mes_label}</p>
+                    <div style={{ display: "flex", gap: 14 }}>
+                      <span style={{ fontSize: 13, color: C.textSub }}><span style={{ color: C.gold, fontWeight: 700 }}>{mes.total_pedidos}</span> pedidos</span>
+                      <span style={{ fontSize: 13, color: C.textSub }}><span style={{ color: C.purple, fontWeight: 700 }}>{mes.semanas.length}</span> semana(s)</span>
+                      <span style={{ fontSize: 13, color: C.textSub }}><span style={{ color: C.blue, fontWeight: 700 }}>{mes.total_dias}</span> dia(s)</span>
+                    </div>
+                  </div>
+                </div>
+                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                  <p style={{ margin: 0, fontSize: 20, fontWeight: 900, color: C.gold }}>{mes.total_vendas.toFixed(0)} Kz</p>
+                  <div style={{ color: C.textSub, transition: "transform .2s", transform: expandedMes === mes.mes_key ? "rotate(180deg)" : "rotate(0)" }}><Icon name="chevron" size={18} color={C.textSub} /></div>
+                </div>
+              </div>
+              {expandedMes === mes.mes_key && (
+                <div style={{ borderTop: `1px solid ${C.border}`, padding: 14, display: "flex", flexDirection: "column", gap: 12 }}>
+                  {mes.semanas.map(semana => (
             <Card key={semana.semana_inicio} style={{ overflow: "hidden" }}>
               <div style={{ padding: "18px 20px", display: "flex", alignItems: "center", justifyContent: "space-between", cursor: "pointer", background: expandedSemana === semana.semana_inicio ? C.surface2 : "transparent" }} onClick={() => setExpandedSemana(expandedSemana === semana.semana_inicio ? null : semana.semana_inicio)}>
                 <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
@@ -720,6 +757,10 @@ function ArquivoPedidosTab({ restaurant, showToast }) {
                 </div>
               )}
             </Card>
+                  ))}
+                </div>
+              )}
+            </Card>
           ))}
         </div>
       )}
@@ -731,12 +772,27 @@ function ArquivoPedidosTab({ restaurant, showToast }) {
 function ArquivoRelatoriosTab({ restaurant, showToast }) {
   const [arquivos, setArquivos] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [expandedMes, setExpandedMes] = useState(null);
   const [expandedSemana, setExpandedSemana] = useState(null);
   const [viewingRelatorio, setViewingRelatorio] = useState(null);
 
   const load = useCallback(async () => {
     if (!restaurant) return; setLoading(true);
-    try { const a = await sbFetch(`arquivo_relatorios_semanal?restaurant_id=eq.${restaurant.id}&select=*&order=semana_inicio.desc`); setArquivos(a || []); }
+    try {
+      const a = await sbFetch(`arquivo_relatorios_semanal?restaurant_id=eq.${restaurant.id}&select=*&order=semana_inicio.desc`);
+      const porMes = {};
+      for (const semana of (a || [])) {
+        const mesKey = semana.semana_inicio.slice(0, 7);
+        if (!porMes[mesKey]) porMes[mesKey] = { mes_key: mesKey, mes_label: getMesLabel(semana.semana_inicio), semanas: [], total_vendas: 0, total_pedidos: 0 };
+        porMes[mesKey].semanas.push(semana);
+        porMes[mesKey].total_vendas += Number(semana.total_vendas || 0);
+        porMes[mesKey].total_pedidos += Number(semana.total_pedidos || 0);
+      }
+      const meses = Object.values(porMes)
+        .map(m => ({ ...m, semanas: m.semanas.sort((a, b) => b.semana_inicio.localeCompare(a.semana_inicio)) }))
+        .sort((a, b) => b.mes_key.localeCompare(a.mes_key));
+      setArquivos(meses);
+    }
     catch (e) { showToast(e.message, "error"); } finally { setLoading(false); }
   }, [restaurant]);
 
@@ -794,7 +850,7 @@ function ArquivoRelatoriosTab({ restaurant, showToast }) {
 
   return (
     <div style={{ animation: "fadeIn .4s ease" }}>
-      <Topbar title="Arquivo de Relatórios" subtitle="Relatórios arquivados por semana" restaurant={restaurant} />
+      <Topbar title="Arquivo de Relatórios" subtitle="Relatórios arquivados por mês → semana" restaurant={restaurant} />
       {loading ? <Spinner /> : arquivos.length === 0 ? (
         <Card style={{ padding: 60, textAlign: "center" }}>
           <Icon name="folder" size={40} color={C.textMuted} />
@@ -803,7 +859,29 @@ function ArquivoRelatoriosTab({ restaurant, showToast }) {
         </Card>
       ) : (
         <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-          {arquivos.map(a => (
+          {arquivos.map(mes => (
+            <Card key={mes.mes_key} style={{ overflow: "hidden", border: `1px solid ${C.gold}30` }}>
+              <div style={{ padding: "18px 20px", display: "flex", alignItems: "center", justifyContent: "space-between", cursor: "pointer", background: expandedMes === mes.mes_key ? C.surface2 : "transparent" }} onClick={() => setExpandedMes(expandedMes === mes.mes_key ? null : mes.mes_key)}>
+                <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+                  <div style={{ width: 44, height: 44, borderRadius: 12, background: C.gold + "20", border: `1px solid ${C.gold}30`, display: "flex", alignItems: "center", justifyContent: "center" }}>
+                    <Icon name={expandedMes === mes.mes_key ? "folderOpen" : "folder"} size={20} color={C.gold} />
+                  </div>
+                  <div>
+                    <p style={{ margin: "0 0 4px", fontWeight: 800, color: C.textMain, fontSize: 16, textTransform: "capitalize" }}>{mes.mes_label}</p>
+                    <div style={{ display: "flex", gap: 14 }}>
+                      <span style={{ fontSize: 13, color: C.textSub }}><span style={{ color: C.gold, fontWeight: 700 }}>{mes.total_pedidos}</span> pedidos</span>
+                      <span style={{ fontSize: 13, color: C.textSub }}><span style={{ color: C.blue, fontWeight: 700 }}>{mes.semanas.length}</span> semana(s)</span>
+                    </div>
+                  </div>
+                </div>
+                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                  <p style={{ margin: 0, fontSize: 20, fontWeight: 900, color: C.gold }}>{mes.total_vendas.toFixed(0)} Kz</p>
+                  <div style={{ color: C.textSub, transition: "transform .2s", transform: expandedMes === mes.mes_key ? "rotate(180deg)" : "rotate(0)" }}><Icon name="chevron" size={18} color={C.textSub} /></div>
+                </div>
+              </div>
+              {expandedMes === mes.mes_key && (
+                <div style={{ borderTop: `1px solid ${C.border}`, padding: 14, display: "flex", flexDirection: "column", gap: 12 }}>
+                  {mes.semanas.map(a => (
             <Card key={a.id} style={{ overflow: "hidden" }}>
               <div style={{ padding: "18px 20px", display: "flex", alignItems: "center", justifyContent: "space-between", cursor: "pointer", background: expandedSemana === a.id ? C.surface2 : "transparent" }} onClick={() => setExpandedSemana(expandedSemana === a.id ? null : a.id)}>
                 <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
@@ -851,6 +929,10 @@ function ArquivoRelatoriosTab({ restaurant, showToast }) {
                       </div>
                     </>
                   )}
+                </div>
+              )}
+            </Card>
+                  ))}
                 </div>
               )}
             </Card>
