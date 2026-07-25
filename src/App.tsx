@@ -27,6 +27,15 @@ async function sbMe(token) {
   return res.json();
 }
 
+// ── QR Code das mesas ──────────────────────────────────────────────────────
+const CLIENT_APP_URL = "https://foodflowcliente.vercel.app";
+function mesaLink(restaurantId, tableNumber) {
+  return `${CLIENT_APP_URL}/?r=${restaurantId}&mesa=${tableNumber}`;
+}
+function qrImageUrl(link, size = 300) {
+  return `https://api.qrserver.com/v1/create-qr-code/?size=${size}x${size}&data=${encodeURIComponent(link)}`;
+}
+
 const C = {
   bg: "#0B0D12", surface: "#14171D", surface2: "#1F232C", border: "#2A2E38",
   gold: "#D4AF37", orange: "#FF8A00", success: "#22C55E", blue: "#3B82F6",
@@ -969,9 +978,37 @@ function CategoriesTab({ restaurant, showToast }) {
   );
 }
 
+function QRModal({ mesa, restaurant, onClose, showToast }) {
+  const link = mesaLink(restaurant.id, mesa.table_number);
+  const img = qrImageUrl(link, 320);
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(link); showToast("Link copiado!"); } catch (e) { showToast("Não foi possível copiar", "error"); }
+  };
+  return (
+    <div style={{ position: "fixed", inset: 0, background: "#000000B0", zIndex: 10000, display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }} onClick={onClose}>
+      <div onClick={e => e.stopPropagation()} style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 16, padding: 28, maxWidth: 360, width: "100%", textAlign: "center" }}>
+        <p style={{ margin: "0 0 4px", fontWeight: 800, fontSize: 18, color: C.textMain }}>Mesa {mesa.table_number}</p>
+        <p style={{ margin: "0 0 18px", fontSize: 12, color: C.textSub }}>Código para o cliente escanear</p>
+        <div style={{ background: "#fff", borderRadius: 14, padding: 16, display: "inline-block" }}>
+          <img src={img} alt={`QR Mesa ${mesa.table_number}`} width={220} height={220} style={{ display: "block" }} />
+        </div>
+        <p style={{ margin: "16px 0 6px", fontSize: 11, color: C.textMuted, wordBreak: "break-all" }}>{link}</p>
+        <div style={{ display: "flex", gap: 8, marginTop: 16 }}>
+          <Btn variant="dark" size="sm" onClick={copy} style={{ flex: 1, justifyContent: "center" }}>Copiar link</Btn>
+          <a href={img} download={`mesa-${mesa.table_number}-qrcode.png`} style={{ flex: 1, textDecoration: "none" }}>
+            <Btn variant="primary" icon="download" size="sm" style={{ width: "100%", justifyContent: "center" }}>Baixar</Btn>
+          </a>
+        </div>
+        <Btn variant="ghost" size="sm" onClick={onClose} style={{ marginTop: 12, width: "100%", justifyContent: "center" }}>Fechar</Btn>
+      </div>
+    </div>
+  );
+}
+
 function MesasTab({ restaurant, showToast }) {
   const [mesas, setMesas] = useState([]); const [loading, setLoading] = useState(true);
   const [num, setNum] = useState(""); const [cap, setCap] = useState(""); const [saving, setSaving] = useState(false);
+  const [qrMesa, setQrMesa] = useState(null);
   const load = useCallback(async () => {
     if (!restaurant) return; setLoading(true);
     try { const m = await sbFetch(`mesas?restaurant_id=eq.${restaurant.id}&select=*&order=table_number.asc`); setMesas(m || []); } catch (e) { showToast(e.message, "error"); } finally { setLoading(false); }
@@ -983,11 +1020,31 @@ function MesasTab({ restaurant, showToast }) {
   };
   const toggle = async (m) => { try { await sbFetch(`mesas?id=eq.${m.id}`, { method: "PATCH", body: JSON.stringify({ status: m.status === "free" ? "occupied" : "free" }) }); load(); } catch (e) { showToast(e.message, "error"); } };
   const del = async (id) => { if (!confirm("Eliminar?")) return; try { await sbFetch(`mesas?id=eq.${id}`, { method: "DELETE" }); showToast("Eliminada!"); load(); } catch (e) { showToast(e.message, "error"); } };
+  const printAll = () => {
+    if (mesas.length === 0) return showToast("Nenhuma mesa para imprimir", "error");
+    const win = window.open("", "_blank");
+    if (!win) return showToast("O browser bloqueou o pop-up. Permite pop-ups para imprimir.", "error");
+    const cards = mesas.map(m => {
+      const link = mesaLink(restaurant.id, m.table_number);
+      const img = qrImageUrl(link, 260);
+      return `<div style="page-break-inside:avoid;border:1px solid #ddd;border-radius:12px;padding:20px;text-align:center;width:240px;display:inline-block;margin:10px;vertical-align:top">
+        <img src="${img}" width="220" height="220" />
+        <p style="font-weight:800;font-size:18px;margin:12px 0 2px;font-family:Arial,sans-serif">Mesa ${m.table_number}</p>
+        <p style="font-size:11px;color:#888;font-family:Arial,sans-serif;margin:0">${restaurant.nome}</p>
+      </div>`;
+    }).join("");
+    win.document.write(`<!DOCTYPE html><html><head><title>QR Codes — ${restaurant.nome}</title></head><body style="margin:0;padding:24px;text-align:center;background:#fff">${cards}</body></html>`);
+    win.document.close();
+    setTimeout(() => win.print(), 800);
+  };
   const sColor = s => s === "free" ? C.success : s === "occupied" ? C.danger : C.orange;
   const sLabel = s => s === "free" ? "Livre" : s === "occupied" ? "Ocupada" : "Reservada";
   return (
     <div style={{ animation: "fadeIn .4s ease" }}>
       <Topbar title="Mesas" subtitle={`${mesas.length} mesa(s)`} restaurant={restaurant} />
+      <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 18 }}>
+        <Btn variant="outline" icon="download" onClick={printAll}>Imprimir todos os QR Codes</Btn>
+      </div>
       <Card style={{ padding: 24, marginBottom: 18 }}>
         <h3 style={{ margin: "0 0 16px", fontSize: 15, fontWeight: 700, color: C.textMain }}>Nova Mesa</h3>
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14 }}><Input label="Número" value={num} onChange={setNum} placeholder="Ex: 1" type="number" /><Input label="Capacidade" value={cap} onChange={setCap} placeholder="Ex: 4" type="number" /></div>
@@ -1002,6 +1059,7 @@ function MesasTab({ restaurant, showToast }) {
               <p style={{ margin: "0 0 8px", fontSize: 12, color: C.textSub }}>👥 {m.capacity}</p>
               <Badge color={sColor(m.status)}>{sLabel(m.status)}</Badge>
               <div style={{ display: "flex", gap: 6, marginTop: 12, justifyContent: "center" }}>
+                <Btn variant="outline" size="sm" onClick={() => setQrMesa(m)}><Icon name="scan" size={12} color={C.gold} /></Btn>
                 <Btn variant="dark" size="sm" onClick={() => toggle(m)} style={{ fontSize: 11 }}>🔄</Btn>
                 <Btn variant="danger" size="sm" onClick={() => del(m.id)}><Icon name="trash" size={12} color={C.danger} /></Btn>
               </div>
@@ -1009,6 +1067,7 @@ function MesasTab({ restaurant, showToast }) {
           ))}
         </div>
       )}
+      {qrMesa && <QRModal mesa={qrMesa} restaurant={restaurant} showToast={showToast} onClose={() => setQrMesa(null)} />}
     </div>
   );
 }
