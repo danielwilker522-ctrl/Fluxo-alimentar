@@ -3,16 +3,25 @@ import { C } from "../theme";
 import { Btn, Card, Input, Spinner, Badge, Topbar } from "../components/ui";
 import { Icon } from "../components/Icon";
 import { QRModal } from "../components/QRModal";
+import { ComandaModal } from "../components/ComandaModal";
 import { sbFetch, mesaLink, qrImageUrl } from "../lib/supabase";
-import type { Restaurant, ShowToast, Mesa, MesaStatus } from "../types";
+import type { Restaurant, ShowToast, Mesa, MesaStatus, Comanda } from "../types";
 
 export function MesasTab({ restaurant, showToast }: { restaurant: Restaurant; showToast: ShowToast }) {
   const [mesas, setMesas] = useState<Mesa[]>([]); const [loading, setLoading] = useState(true);
   const [num, setNum] = useState(""); const [cap, setCap] = useState(""); const [saving, setSaving] = useState(false);
   const [qrMesa, setQrMesa] = useState<Mesa | null>(null);
+  const [comandas, setComandas] = useState<Comanda[]>([]);
+  const [viewingComanda, setViewingComanda] = useState<Comanda | null>(null);
   const load = useCallback(async () => {
     if (!restaurant) return; setLoading(true);
-    try { const m = await sbFetch<Mesa[]>(`mesas?restaurant_id=eq.${restaurant.id}&select=*&order=table_number.asc`); setMesas(m || []); } catch (e) { showToast((e as Error).message, "error"); } finally { setLoading(false); }
+    try {
+      const [m, c] = await Promise.all([
+        sbFetch<Mesa[]>(`mesas?restaurant_id=eq.${restaurant.id}&select=*&order=table_number.asc`),
+        sbFetch<Comanda[]>(`comandas?restaurant_id=eq.${restaurant.id}&status=eq.aberta&select=*`),
+      ]);
+      setMesas(m || []); setComandas(c || []);
+    } catch (e) { showToast((e as Error).message, "error"); } finally { setLoading(false); }
   }, [restaurant]);
   useEffect(() => { load(); }, [load]);
   const save = async () => {
@@ -53,22 +62,30 @@ export function MesasTab({ restaurant, showToast }: { restaurant: Restaurant; sh
       </Card>
       {loading ? <Spinner /> : mesas.length === 0 ? <Card style={{ padding: 60, textAlign: "center" }}><Icon name="chair" size={34} color={C.textMuted} /><p style={{ color: C.textSub, marginTop: 12 }}>Nenhuma mesa</p></Card> : (
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(160px, 1fr))", gap: 12 }}>
-          {mesas.map((m: Mesa) => (
-            <Card key={m.id} style={{ padding: 18, textAlign: "center", border: `1px solid ${sColor(m.status)}25` }}>
+          {mesas.map((m: Mesa) => {
+            const comanda = comandas.find(c => c.table_number === m.table_number);
+            return (
+            <Card key={m.id} style={{ padding: 18, textAlign: "center", border: `1px solid ${comanda ? C.gold : sColor(m.status)}25` }}>
               <div style={{ width: 44, height: 44, borderRadius: 11, background: sColor(m.status) + "15", border: `1px solid ${sColor(m.status)}25`, display: "flex", alignItems: "center", justifyContent: "center", margin: "0 auto 10px" }}><Icon name="chair" size={20} color={sColor(m.status)} /></div>
               <p style={{ margin: "0 0 2px", fontWeight: 700, fontSize: 16, color: C.textMain }}>Mesa {m.table_number}</p>
               <p style={{ margin: "0 0 8px", fontSize: 12, color: C.textSub }}>👥 {m.capacity}</p>
               <Badge color={sColor(m.status)}>{sLabel(m.status)}</Badge>
-              <div style={{ display: "flex", gap: 6, marginTop: 12, justifyContent: "center" }}>
+              {comanda && (
+                <Btn variant="primary" size="sm" onClick={() => setViewingComanda(comanda)} style={{ width: "100%", justifyContent: "center", marginTop: 10, marginBottom: 6 }}>
+                  Ver Conta · {comanda.cliente_nome.split(" ")[0]}
+                </Btn>
+              )}
+              <div style={{ display: "flex", gap: 6, marginTop: 8, justifyContent: "center" }}>
                 <Btn variant="outline" size="sm" onClick={() => setQrMesa(m)}><Icon name="scan" size={12} color={C.gold} /></Btn>
                 <Btn variant="dark" size="sm" onClick={() => toggle(m)} style={{ fontSize: 11 }}>🔄</Btn>
                 <Btn variant="danger" size="sm" onClick={() => del(m.id)}><Icon name="trash" size={12} color={C.danger} /></Btn>
               </div>
             </Card>
-          ))}
+          );})}
         </div>
       )}
       {qrMesa && <QRModal mesa={qrMesa} restaurant={restaurant} showToast={showToast} onClose={() => setQrMesa(null)} />}
+      {viewingComanda && <ComandaModal comanda={viewingComanda} showToast={showToast} onClose={() => setViewingComanda(null)} onClosed={() => { setViewingComanda(null); load(); }} />}
     </div>
   );
 }
