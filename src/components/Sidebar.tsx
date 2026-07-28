@@ -5,7 +5,7 @@ import type { Restaurant } from "../types";
 
 export type TabId =
   | "dashboard" | "menu" | "categories" | "mesas" | "orders" | "waiters"
-  | "staff" | "reservas" | "relatorios" | "arquivo-pedidos" | "arquivo-relatorios" | "restaurant";
+  | "staff" | "reservas" | "billing" | "relatorios" | "arquivo-pedidos" | "arquivo-relatorios" | "restaurant";
 
 interface SidebarLink {
   id: TabId;
@@ -33,6 +33,7 @@ export function Sidebar({ tab, setTab, restaurant, onLogout, pendingCount = 0, w
     { id: "waiters", icon: "handBell", label: "Chamadas", badge: waiterCount },
     { id: "staff", icon: "users", label: "Funcionários" },
     { id: "reservas", icon: "clock", label: "Reservas" },
+    { id: "billing", icon: "tag", label: "Plano & Faturação" },
     { id: "relatorios", icon: "report", label: "Relatórios" },
     { id: "arquivo-pedidos", icon: "folder", label: "Arquivo Pedidos" },
     { id: "arquivo-relatorios", icon: "folder", label: "Arquivo Relatórios" },
