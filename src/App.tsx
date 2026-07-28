@@ -14,6 +14,7 @@ import { OrdersTab } from "./tabs/Orders";
 import { WaitersTab } from "./tabs/Waiters";
 import { StaffTab } from "./tabs/Staff";
 import { ReservasTab } from "./tabs/Reservas";
+import { BillingTab } from "./tabs/BillingTab";
 import { RelatoriosTab } from "./tabs/Relatorios";
 import { ArquivoPedidosTab } from "./tabs/ArquivoPedidos";
 import { ArquivoRelatoriosTab } from "./tabs/ArquivoRelatorios";
@@ -139,6 +140,7 @@ export default function App() {
           {tab === "waiters" && <WaitersTab restaurant={restaurant} showToast={showToast} onCountChange={setWaiterCount} />}
           {tab === "staff" && <StaffTab restaurant={restaurant} showToast={showToast} />}
           {tab === "reservas" && <ReservasTab restaurant={restaurant} showToast={showToast} />}
+          {tab === "billing" && <BillingTab restaurant={restaurant} showToast={showToast} />}
           {tab === "relatorios" && <RelatoriosTab restaurant={restaurant} showToast={showToast} />}
           {tab === "arquivo-pedidos" && <ArquivoPedidosTab restaurant={restaurant} showToast={showToast} />}
           {tab === "arquivo-relatorios" && <ArquivoRelatoriosTab restaurant={restaurant} showToast={showToast} />}
