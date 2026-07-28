@@ -1,3 +1,4 @@
+import jsPDF from "jspdf";
 import { sbFetch } from "./supabase";
 import { getFimDia, getInicioSemana, getFimSemana, getSemanaLabel, getDiaLabel } from "./dateHelpers";
 import type { Order, RelatorioDiario } from "../types";
@@ -92,20 +93,122 @@ interface PdfData {
   total_vendas?: number;
 }
 
+const GOLD: [number, number, number] = [212, 175, 55];
+const DARK: [number, number, number] = [17, 24, 39];
+const GRAY: [number, number, number] = [107, 114, 128];
+const LIGHT: [number, number, number] = [249, 250, 251];
+
 export function gerarPDF(dadosPDF: PdfData, restaurantNome: string, titulo: string): void {
   const pedidos = dadosPDF.pedidos || [];
-  const linhasPedidos = pedidos.map((p) => {
-    const itens = (p.itens || []).map(item => `<tr><td style="padding:6px 12px;color:#6b7280;font-size:13px">${item.quantity}× ${item.item_name}</td><td style="padding:6px 12px;text-align:right;font-size:13px">${Number(item.subtotal).toFixed(0)} Kz</td></tr>`).join("");
-    return `<div style="margin-bottom:16px;border:1px solid #e5e7eb;border-radius:12px;overflow:hidden"><div style="background:#f9fafb;padding:12px 16px;display:flex;justify-content:space-between"><div><strong>${p.customer_name || "Cliente"}</strong><span style="color:#6b7280;margin-left:12px;font-size:13px">Mesa ${p.table_number} · ${p.payment_method === "cash" ? "Cash" : "Cartão"}</span>${p.observacoes ? `<div style="color:#3B82F6;font-size:12px;margin-top:2px">📝 ${p.observacoes}</div>` : ""}</div><strong style="color:#D4AF37">${Number(p.total || 0).toFixed(0)} Kz</strong></div><table style="width:100%;border-collapse:collapse">${itens}</table></div>`;
-  }).join("");
-  const html = `<!DOCTYPE html><html><head><meta charset="UTF-8"><title>${titulo}</title><style>body{font-family:'Inter',Arial,sans-serif;background:#fff;color:#111827;margin:0;padding:32px}.header{display:flex;justify-content:space-between;align-items:center;margin-bottom:32px;padding-bottom:20px;border-bottom:2px solid #D4AF37}.logo{font-size:24px;font-weight:900}.logo span{color:#D4AF37}.total-box{background:linear-gradient(135deg,#D4AF37,#FF8A00);border-radius:12px;padding:16px 24px;color:#0B0D12;display:flex;justify-content:space-between;align-items:center;margin-top:16px}.footer{margin-top:32px;padding-top:20px;border-top:1px solid #e5e7eb;display:flex;justify-content:space-between;color:#9ca3af;font-size:12px}</style></head><body>
-  <div class="header"><div><div class="logo">Food<span>Flow</span></div><div style="color:#6b7280;font-size:14px">${restaurantNome}</div></div><div style="text-align:right"><div style="font-weight:700">${titulo}</div></div></div>
-  ${pedidos.length > 0 ? linhasPedidos : '<p style="color:#9ca3af;text-align:center;padding:40px">Sem pedidos neste período</p>'}
-  <div class="total-box"><span style="font-weight:800;font-size:16px">TOTAL</span><span style="font-weight:900;font-size:22px">${Number(dadosPDF.total_vendas || 0).toFixed(0)} Kz</span></div>
-  <div class="footer"><span>Gerado por FoodFlow · ${new Date().toLocaleString("pt-PT")}</span><span>${restaurantNome}</span></div>
-  </body></html>`;
-  const win = window.open("", "_blank");
-  if (!win) return;
-  win.document.write(html); win.document.close(); win.focus();
-  setTimeout(() => win.print(), 800);
+  const doc = new jsPDF({ unit: "pt", format: "a4" });
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const marginX = 40;
+  let y = 50;
+
+  const ensureSpace = (needed: number) => {
+    if (y + needed > doc.internal.pageSize.getHeight() - 50) {
+      doc.addPage();
+      y = 50;
+    }
+  };
+
+  // ── Cabeçalho ────────────────────────────────────────────────────────────
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(20);
+  doc.setTextColor(...DARK);
+  doc.text("Food", marginX, y);
+  const foodWidth = doc.getTextWidth("Food");
+  doc.setTextColor(...GOLD);
+  doc.text("Flow", marginX + foodWidth, y);
+
+  doc.setFontSize(10);
+  doc.setTextColor(...GRAY);
+  doc.setFont("helvetica", "normal");
+  doc.text(restaurantNome, marginX, y + 16);
+
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(12);
+  doc.setTextColor(...DARK);
+  doc.text(titulo, pageWidth - marginX, y, { align: "right" });
+
+  y += 26;
+  doc.setDrawColor(...GOLD);
+  doc.setLineWidth(1.5);
+  doc.line(marginX, y, pageWidth - marginX, y);
+  y += 26;
+
+  // ── Lista de pedidos ─────────────────────────────────────────────────────
+  if (pedidos.length === 0) {
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(11);
+    doc.setTextColor(...GRAY);
+    doc.text("Sem pedidos neste período", pageWidth / 2, y + 20, { align: "center" });
+    y += 50;
+  } else {
+    for (const p of pedidos) {
+      const itens = p.itens || [];
+      const boxHeight = 34 + itens.length * 14 + (p.observacoes ? 14 : 0);
+      ensureSpace(boxHeight + 10);
+
+      doc.setFillColor(...LIGHT);
+      doc.roundedRect(marginX, y, pageWidth - marginX * 2, boxHeight, 4, 4, "F");
+
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(11);
+      doc.setTextColor(...DARK);
+      doc.text(p.customer_name || "Cliente", marginX + 12, y + 18);
+
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(9);
+      doc.setTextColor(...GRAY);
+      const meta = `Mesa ${p.table_number} · ${p.payment_method === "cash" ? "Cash" : "Cartão"}`;
+      doc.text(meta, marginX + 12 + doc.getTextWidth(p.customer_name || "Cliente") + 10, y + 18);
+
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(11);
+      doc.setTextColor(...GOLD);
+      doc.text(`${Number(p.total || 0).toFixed(0)} Kz`, pageWidth - marginX - 12, y + 18, { align: "right" });
+
+      let iy = y + 34;
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(9);
+      doc.setTextColor(...GRAY);
+      for (const item of itens) {
+        doc.text(`${item.quantity}× ${item.item_name}`, marginX + 16, iy);
+        if (item.subtotal != null) doc.text(`${Number(item.subtotal).toFixed(0)} Kz`, pageWidth - marginX - 12, iy, { align: "right" });
+        iy += 14;
+      }
+      if (p.observacoes) {
+        doc.setTextColor(59, 130, 246);
+        doc.text(`Obs: ${p.observacoes}`, marginX + 16, iy);
+      }
+
+      y += boxHeight + 10;
+    }
+  }
+
+  // ── Total ────────────────────────────────────────────────────────────────
+  ensureSpace(50);
+  doc.setFillColor(...GOLD);
+  doc.roundedRect(marginX, y, pageWidth - marginX * 2, 40, 6, 6, "F");
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(12);
+  doc.setTextColor(...DARK);
+  doc.text("TOTAL", marginX + 14, y + 25);
+  doc.setFontSize(16);
+  doc.text(`${Number(dadosPDF.total_vendas || 0).toFixed(0)} Kz`, pageWidth - marginX - 14, y + 26, { align: "right" });
+
+  // ── Rodapé em todas as páginas ───────────────────────────────────────────
+  const pageCount = doc.internal.pages.length - 1;
+  for (let i = 1; i <= pageCount; i++) {
+    doc.setPage(i);
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(8);
+    doc.setTextColor(...GRAY);
+    doc.text(`Gerado por FoodFlow · ${new Date().toLocaleString("pt-PT")}`, marginX, doc.internal.pageSize.getHeight() - 24);
+    doc.text(`Página ${i} de ${pageCount}`, pageWidth - marginX, doc.internal.pageSize.getHeight() - 24, { align: "right" });
+  }
+
+  const nomeFicheiro = `${titulo.replace(/[^\p{L}\p{N}]+/gu, "-")}.pdf`;
+  doc.save(nomeFicheiro);
 }
