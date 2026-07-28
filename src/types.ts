@@ -79,6 +79,7 @@ export interface Order {
   payment_status?: string | null;
   observacoes?: string | null;
   itens?: OrderItemSnapshot[];
+  comanda_id?: number | null;
 }
 
 export interface OrderItemRow {
@@ -213,6 +214,20 @@ export interface Reserva {
   mesa_id?: number | null;
   status: ReservaStatus;
   observacoes?: string | null;
+}
+
+// ── Novo: comandas (conta aberta por mesa) ───────────────────────────────────
+export type ComandaStatus = "aberta" | "fechada";
+
+export interface Comanda {
+  id: number;
+  created_at: string;
+  restaurant_id: number;
+  table_number: number;
+  cliente_nome: string;
+  status: ComandaStatus;
+  total: number;
+  fechada_em?: string | null;
 }
 
 // ── Props comuns a quase todos os separadores do dashboard ──────────────────
