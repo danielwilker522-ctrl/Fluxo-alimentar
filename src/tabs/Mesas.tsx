@@ -28,7 +28,12 @@ export function MesasTab({ restaurant, showToast }: { restaurant: Restaurant; sh
     if (!num) return showToast("Número obrigatório", "error"); setSaving(true);
     try { await sbFetch("mesas", { method: "POST", body: JSON.stringify({ table_number: Number(num), capacity: Number(cap) || 4, status: "free", restaurant_id: restaurant.id }) }); showToast("Mesa criada!"); setNum(""); setCap(""); load(); } catch (e) { showToast((e as Error).message, "error"); } finally { setSaving(false); }
   };
-  const toggle = async (m: Mesa) => { try { await sbFetch(`mesas?id=eq.${m.id}`, { method: "PATCH", body: JSON.stringify({ status: m.status === "free" ? "occupied" : "free" }) }); load(); } catch (e) { showToast((e as Error).message, "error"); } };
+  const toggle = async (m: Mesa) => {
+    if (m.status !== "free" && comandas.some(c => c.table_number === m.table_number)) {
+      return showToast("Esta mesa tem uma conta aberta. Usa \"Ver Conta\" → \"Fechar Conta\" para libertar a mesa em segurança.", "error");
+    }
+    try { await sbFetch(`mesas?id=eq.${m.id}`, { method: "PATCH", body: JSON.stringify({ status: m.status === "free" ? "occupied" : "free" }) }); load(); } catch (e) { showToast((e as Error).message, "error"); }
+  };
   const del = async (id: number) => { if (!confirm("Eliminar?")) return; try { await sbFetch(`mesas?id=eq.${id}`, { method: "DELETE" }); showToast("Eliminada!"); load(); } catch (e) { showToast((e as Error).message, "error"); } };
   const printAll = () => {
     if (mesas.length === 0) return showToast("Nenhuma mesa para imprimir", "error");
