@@ -9,8 +9,14 @@ export async function executarArquivoAutomatico(restaurantId: number): Promise<v
   const inicioDia = getFimDia();
 
   try {
+    // Pedidos que pertencem a uma conta ainda aberta nunca são arquivados,
+    // para a conta não "perder" pedidos do resumo antes de ser fechada.
+    const comandasAbertas = await sbFetch<{ id: number }[]>(`comandas?restaurant_id=eq.${restaurantId}&status=eq.aberta&select=id`);
+    const idsComandasAbertas = new Set((comandasAbertas || []).map(c => c.id));
+
     // ── 1. Arquivar PEDIDOS com mais de 24h ────────────────────────────────
-    const pedidosAntigos = await sbFetch<Order[]>(`orders?restaurant_id=eq.${restaurantId}&created_at=lt.${limite24h}&select=*`);
+    const pedidosAntigosBruto = await sbFetch<Order[]>(`orders?restaurant_id=eq.${restaurantId}&created_at=lt.${limite24h}&select=*`);
+    const pedidosAntigos = (pedidosAntigosBruto || []).filter(p => !p.comanda_id || !idsComandasAbertas.has(p.comanda_id));
     if (pedidosAntigos && pedidosAntigos.length > 0) {
       const porDia: Record<string, Order[]> = {};
       for (const p of pedidosAntigos) {
