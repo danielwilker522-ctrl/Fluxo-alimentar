@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from "react";
+import { createClient } from "@supabase/supabase-js";
 
 const SB_URL = "https://qwqeqlrcfmktoktljolg.supabase.co";
 const SB_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InF3cWVxbHJjZm1rdG9rdGxqb2xnIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODEzMzEwMjYsImV4cCI6MjA5NjkwNzAyNn0.v5Jgg_-C_cuTjNU2HkX4Ixcxqy5-SZUzwpidmJzCFsA";
@@ -129,18 +130,22 @@ function LiveNotifications({ notifications, onDismiss }) {
   return (
     <div style={{ position: "fixed", top: 20, right: 20, zIndex: 9998, display: "flex", flexDirection: "column", gap: 10 }}>
       {notifications.map(n => {
-        const isWaiter = n.type === "waiter";
-        const color = isWaiter ? C.danger : C.blue;
+        const cfgN = {
+          waiter: { color: C.danger, icon: "handBell", title: `Mesa ${n.mesa} chamou o atendente!`, sub: "Aguarda atendimento" },
+          order: { color: C.success, icon: "orders", title: `Novo pedido · Mesa ${n.mesa}`, sub: `${n.cliente || "Cliente"} · ${Number(n.total || 0).toFixed(0)} Kz` },
+          scan: { color: C.blue, icon: "scan", title: `Mesa ${n.mesa} foi escaneada!`, sub: "Cliente a consultar o menu" },
+        }[n.type] || { color: C.blue, icon: "scan", title: `Mesa ${n.mesa}`, sub: "" };
+        const color = cfgN.color;
         return (
           <div key={n.id} style={{ background: C.surface, border: `1px solid ${color}50`, borderRadius: 14, padding: "16px 20px", boxShadow: "0 8px 32px #0008", animation: "slideIn .3s ease", minWidth: 280, maxWidth: 340 }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
               <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
                 <div style={{ width: 40, height: 40, borderRadius: 10, background: color + "20", border: `1px solid ${color}30`, display: "flex", alignItems: "center", justifyContent: "center" }}>
-                  <Icon name={isWaiter ? "handBell" : "scan"} size={20} color={color} />
+                  <Icon name={cfgN.icon} size={20} color={color} />
                 </div>
                 <div>
-                  <p style={{ margin: 0, fontWeight: 700, color: C.textMain, fontSize: 14 }}>{isWaiter ? `Mesa ${n.mesa} chamou o atendente!` : `Mesa ${n.mesa} foi escaneada!`}</p>
-                  <p style={{ margin: "3px 0 0", fontSize: 12, color: C.textSub }}>{isWaiter ? "Aguarda atendimento" : "Cliente a consultar o menu"} · {n.hora}</p>
+                  <p style={{ margin: 0, fontWeight: 700, color: C.textMain, fontSize: 14 }}>{cfgN.title}</p>
+                  <p style={{ margin: "3px 0 0", fontSize: 12, color: C.textSub }}>{cfgN.sub} · {n.hora}</p>
                 </div>
               </div>
               <button onClick={() => onDismiss(n.id)} style={{ background: "none", border: "none", cursor: "pointer", color: C.textSub, padding: 4 }}>
@@ -211,6 +216,16 @@ function ImageUpload({ label, value, onChange, bucket, restaurantId, showToast, 
       </div>
     </div>
   );
+}
+
+function tocarSom() {
+  try {
+    const Ctx = window.AudioContext || window.webkitAudioContext; const ctx = new Ctx();
+    const o = ctx.createOscillator(); const g = ctx.createGain(); o.connect(g); g.connect(ctx.destination);
+    o.type = "sine"; o.frequency.value = 880;
+    g.gain.setValueAtTime(0.0001, ctx.currentTime); g.gain.exponentialRampToValueAtTime(0.25, ctx.currentTime + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.5);
+    o.start(); o.stop(ctx.currentTime + 0.5); setTimeout(() => ctx.close(), 700);
+  } catch (e) {}
 }
 
 function Card({ children, style = {} }) {
@@ -452,25 +467,96 @@ async function executarArquivoAutomatico(restaurantId) {
   } catch (e) { console.error("Erro arquivo automático:", e); }
 }
 
-function gerarPDF(dadosPDF, restaurantNome, titulo) {
+function gerarPDF(dadosPDF, restaurantNome, titulo, opts = {}) {
+  const { rotuloTotal = "TOTAL DO DIA", tipo = "Relatório diário", porDia = false } = opts;
+  const esc = (v) => String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  const kz = (n) => `${Math.round(Number(n || 0)).toString().replace(/\B(?=(\d{3})+(?!\d))/g, "\u00A0")}\u00A0Kz`;
+  const hora = (d) => d ? new Date(d).toLocaleTimeString("pt-PT", { hour: "2-digit", minute: "2-digit" }) : "";
+  const pagamento = (p) => p.payment_method === "cash" ? "Cash" : "Cartão";
+  const somar = (lista) => lista.reduce((t, p) => t + Number(p.total || 0), 0);
   const pedidos = dadosPDF.pedidos || [];
-  const linhasPedidos = pedidos.map((p) => {
-    const itens = (p.itens || []).map(item => `<tr><td style="padding:6px 12px;color:#6b7280;font-size:13px">${item.quantity}× ${item.item_name}</td><td style="padding:6px 12px;text-align:right;font-size:13px">${Number(item.subtotal).toFixed(0)} Kz</td></tr>`).join("");
-    return `<div style="margin-bottom:16px;border:1px solid #e5e7eb;border-radius:12px;overflow:hidden"><div style="background:#f9fafb;padding:12px 16px;display:flex;justify-content:space-between"><div><strong>${p.customer_name || "Cliente"}</strong><span style="color:#6b7280;margin-left:12px;font-size:13px">Mesa ${p.table_number} · ${p.payment_method === "cash" ? "Cash" : "Cartão"}</span>${p.observacoes ? `<div style="color:#3B82F6;font-size:12px;margin-top:2px">📝 ${p.observacoes}</div>` : ""}</div><strong style="color:#D4AF37">${Number(p.total || 0).toFixed(0)} Kz</strong></div><table style="width:100%;border-collapse:collapse">${itens}</table></div>`;
-  }).join("");
-  const html = `<!DOCTYPE html><html><head><meta charset="UTF-8"><title>${titulo}</title><style>body{font-family:'Inter',Arial,sans-serif;background:#fff;color:#111827;margin:0;padding:32px}.header{display:flex;justify-content:space-between;align-items:center;margin-bottom:32px;padding-bottom:20px;border-bottom:2px solid #D4AF37}.logo{font-size:24px;font-weight:900}.logo span{color:#D4AF37}.total-box{background:linear-gradient(135deg,#D4AF37,#FF8A00);border-radius:12px;padding:16px 24px;color:#0B0D12;display:flex;justify-content:space-between;align-items:center;margin-top:16px}.footer{margin-top:32px;padding-top:20px;border-top:1px solid #e5e7eb;display:flex;justify-content:space-between;color:#9ca3af;font-size:12px}</style></head><body>
-  <div class="header"><div><div class="logo">Food<span>Flow</span></div><div style="color:#6b7280;font-size:14px">${restaurantNome}</div></div><div style="text-align:right"><div style="font-weight:700">${titulo}</div></div></div>
-  ${pedidos.length > 0 ? linhasPedidos : '<p style="color:#9ca3af;text-align:center;padding:40px">Sem pedidos neste período</p>'}
-  <div class="total-box"><span style="font-weight:800;font-size:16px">TOTAL</span><span style="font-weight:900;font-size:22px">${Number(dadosPDF.total_vendas || 0).toFixed(0)} Kz</span></div>
-  <div class="footer"><span>Gerado por FoodFlow · ${new Date().toLocaleString("pt-PT")}</span><span>${restaurantNome}</span></div>
-  </body></html>`;
+
+  // Agrupa por mesa: pedidos + total da mesa
+  const blocoMesas = (lista) => {
+    const grupos = {};
+    lista.forEach(p => { const k = p.table_number ?? "—"; (grupos[k] = grupos[k] || []).push(p); });
+    return Object.keys(grupos).sort((a, b) => (Number(a) || 0) - (Number(b) || 0)).map(k => {
+      const ps = grupos[k].slice().sort((a, b) => new Date(a.created_at || 0) - new Date(b.created_at || 0));
+      const pedidosHtml = ps.map(p => {
+        const itens = (p.itens || []).map(i => `<tr><td class="q">${esc(i.quantity)}×</td><td>${esc(i.item_name)}</td><td class="r">${kz(i.subtotal)}</td></tr>`).join("");
+        const h = hora(p.created_at);
+        return `<div class="pedido"><div class="ph"><span class="cli">${esc(p.customer_name || "Cliente")}</span><span class="meta">${h ? h + " · " : ""}${pagamento(p)}</span><span class="pt">${kz(p.total)}</span></div><table>${itens}</table>${p.observacoes ? `<div class="obs">Obs.: ${esc(p.observacoes)}</div>` : ""}</div>`;
+      }).join("");
+      return `<section class="mesa"><div class="mh"><span class="mt">Mesa ${esc(k)}</span><span class="mc">${ps.length} pedido${ps.length > 1 ? "s" : ""}</span></div>${pedidosHtml}<div class="ms"><span>Total da Mesa ${esc(k)}</span><strong>${kz(somar(ps))}</strong></div></section>`;
+    }).join("");
+  };
+
+  let corpo = "";
+  if (pedidos.length === 0) corpo = '<p class="vazio">Sem pedidos neste período</p>';
+  else if (porDia) {
+    const dias = {};
+    pedidos.forEach(p => {
+      const d = p.created_at ? new Date(p.created_at) : null;
+      const ord = d ? d.toISOString().slice(0, 10) : "9999";
+      const label = d ? d.toLocaleDateString("pt-PT", { weekday: "long", day: "2-digit", month: "2-digit", year: "numeric" }) : "Sem data";
+      (dias[ord] = dias[ord] || { label, lista: [] }).lista.push(p);
+    });
+    corpo = Object.keys(dias).sort().map(o => `<div class="dia"><span>${esc(dias[o].label)}</span><strong>${kz(somar(dias[o].lista))}</strong></div>${blocoMesas(dias[o].lista)}`).join("");
+  } else corpo = blocoMesas(pedidos);
+
+  const totalGeral = pedidos.length ? somar(pedidos) : Number(dadosPDF.total_vendas || 0);
+  const nMesas = new Set(pedidos.map(p => p.table_number)).size;
+  const totCash = somar(pedidos.filter(p => p.payment_method === "cash"));
+  const totCartao = somar(pedidos.filter(p => p.payment_method !== "cash"));
+
+  const html = `<!DOCTYPE html><html><head><meta charset="UTF-8"><title>${esc(titulo)}</title><style>
+@page{size:A4;margin:14mm}
+*{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+body{font-family:'Inter',Arial,sans-serif;background:#fff;color:#111827;margin:0;font-size:13px}
+@media screen{body{padding:32px;max-width:820px;margin:0 auto}}
+.header{display:flex;justify-content:space-between;align-items:flex-end;padding-bottom:16px;border-bottom:2px solid #D4AF37;margin-bottom:18px}
+.logo{font-size:26px;font-weight:900;letter-spacing:-.5px}.logo span{color:#D4AF37}
+.rest{color:#6b7280;font-size:13px;margin-top:2px}
+.tipo{font-size:11px;text-transform:uppercase;letter-spacing:1.5px;color:#9ca3af;text-align:right}
+.data{font-size:17px;font-weight:800;text-align:right;text-transform:capitalize}
+.resumo{display:flex;gap:12px;margin-bottom:22px}
+.resumo div{flex:1;background:#f9fafb;border:1px solid #e5e7eb;border-radius:10px;padding:10px 14px}
+.resumo small{display:block;color:#9ca3af;font-size:10px;text-transform:uppercase;letter-spacing:1px}
+.resumo b{font-size:17px}
+.dia{display:flex;justify-content:space-between;align-items:center;margin:26px 0 12px;padding:8px 14px;background:#111827;color:#fff;border-radius:8px;text-transform:capitalize;font-size:13px;break-after:avoid}
+.dia strong{color:#D4AF37}
+.mesa{margin-bottom:18px;border:1px solid #e5e7eb;border-radius:12px;overflow:hidden}
+.mh{display:flex;align-items:center;gap:10px;background:#FFF8E1;border-bottom:2px solid #D4AF37;padding:9px 16px;break-after:avoid}
+.mt{font-size:15px;font-weight:900}.mc{color:#6b7280;font-size:11px}
+.pedido{padding:10px 16px;border-bottom:1px solid #f3f4f6;break-inside:avoid}
+.ph{display:flex;align-items:baseline;gap:10px;margin-bottom:4px}
+.cli{font-weight:700;font-size:13px}.meta{color:#9ca3af;font-size:11px}.pt{margin-left:auto;font-weight:700;color:#B8860B}
+table{width:100%;border-collapse:collapse}
+td{padding:2px 0;color:#4b5563;font-size:12px}td.q{width:34px;color:#9ca3af}td.r{text-align:right;width:90px}
+.obs{margin-top:4px;color:#2563EB;font-size:11px}
+.ms{display:flex;justify-content:space-between;align-items:center;padding:10px 16px;background:#f9fafb;font-size:13px;break-inside:avoid}
+.ms strong{font-size:15px;color:#111827}
+.vazio{color:#9ca3af;text-align:center;padding:40px}
+.total-box{background:linear-gradient(135deg,#D4AF37,#FF8A00);border-radius:12px;padding:18px 24px;color:#0B0D12;margin-top:22px;break-inside:avoid}
+.total-box .linha{display:flex;justify-content:space-between;align-items:center}
+.total-box .lbl{font-weight:800;font-size:15px;letter-spacing:1px}.total-box .val{font-weight:900;font-size:26px}
+.total-box .pag{margin-top:8px;padding-top:8px;border-top:1px solid #0B0D1233;display:flex;gap:24px;font-size:12px;font-weight:600}
+.footer{margin-top:26px;padding-top:14px;border-top:1px solid #e5e7eb;display:flex;justify-content:space-between;color:#9ca3af;font-size:11px}
+</style></head><body>
+<div class="header"><div><div class="logo">Food<span>Flow</span></div><div class="rest">${esc(restaurantNome)}</div></div><div><div class="tipo">${esc(tipo)}</div><div class="data">${esc(titulo)}</div></div></div>
+<div class="resumo"><div><small>Pedidos</small><b>${pedidos.length}</b></div><div><small>Mesas atendidas</small><b>${nMesas}</b></div></div>
+${corpo}
+<div class="total-box"><div class="linha"><span class="lbl">${esc(rotuloTotal)}</span><span class="val">${kz(totalGeral)}</span></div>${pedidos.length ? `<div class="pag"><span>Cash: ${kz(totCash)}</span><span>Cartão: ${kz(totCartao)}</span></div>` : ""}</div>
+<div class="footer"><span>Gerado por FoodFlow · ${new Date().toLocaleString("pt-PT")}</span><span>${esc(restaurantNome)}</span></div>
+</body></html>`;
   const win = window.open("", "_blank");
+  if (!win) { alert("Permita pop-ups neste site para gerar o PDF."); return; }
   win.document.write(html); win.document.close(); win.focus();
   setTimeout(() => win.print(), 800);
 }
 
 // ── Dashboard ─────────────────────────────────────────────────────────────────
-function DashboardTab({ restaurant, pendingCount, waiterCount }) {
+function DashboardTab({ restaurant, pendingCount, waiterCount, liveTick }) {
   const [stats, setStats] = useState({ menus: 0, mesas: 0, orders: 0, revenue: 0, cats: 0 });
   const [recentOrders, setRecentOrders] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -491,7 +577,7 @@ function DashboardTab({ restaurant, pendingCount, waiterCount }) {
         setRecentOrders(orders || []);
       } catch (e) { console.error(e); } finally { setLoading(false); }
     })();
-  }, [restaurant]);
+  }, [restaurant, liveTick]);
   const sColor = s => s === "completed" ? C.success : s === "pending" ? C.orange : s === "cancelled" ? C.danger : C.blue;
   const sLabel = s => s === "completed" ? "Concluído" : s === "pending" ? "Pendente" : s === "cancelled" ? "Cancelado" : "Em preparação";
   if (loading) return <Spinner />;
@@ -873,7 +959,7 @@ function ArquivoRelatoriosTab({ restaurant, showToast }) {
                 </div>
                 <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
                   <p style={{ margin: 0, fontSize: 20, fontWeight: 900, color: C.gold }}>{Number(a.total_vendas).toFixed(0)} Kz</p>
-                  <Btn variant="dark" size="sm" icon="download" onClick={e => { e.stopPropagation(); gerarPDF({ ...a, pedidos: (a.relatorios || []).flatMap(r => r.pedidos || []) }, restaurant.nome, a.semana_label); }}>PDF Semana</Btn>
+                  <Btn variant="dark" size="sm" icon="download" onClick={e => { e.stopPropagation(); gerarPDF({ ...a, pedidos: (a.relatorios || []).flatMap(r => r.pedidos || []) }, restaurant.nome, a.semana_label, { rotuloTotal: "TOTAL DA SEMANA", tipo: "Relatório semanal", porDia: true }); }}>PDF Semana</Btn>
                   <div style={{ color: C.textSub, transition: "transform .2s", transform: expandedSemana === a.id ? "rotate(180deg)" : "rotate(0)" }}><Icon name="chevron" size={18} color={C.textSub} /></div>
                 </div>
               </div>
@@ -1068,14 +1154,14 @@ function MesasTab({ restaurant, showToast }) {
   );
 }
 
-function OrdersTab({ restaurant, showToast, onPendingCount }) {
+function OrdersTab({ restaurant, showToast, onPendingCount, liveTick }) {
   const [orders, setOrders] = useState([]); const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState("all"); const [expandedId, setExpandedId] = useState(null); const [orderItems, setOrderItems] = useState({});
   const load = useCallback(async () => {
-    if (!restaurant) return; setLoading(true);
+    if (!restaurant) return;
     try { const o = await sbFetch(`orders?restaurant_id=eq.${restaurant.id}&select=*&order=created_at.desc`); setOrders(o || []); onPendingCount?.((o || []).filter(x => x.status === "pending").length); } catch (e) { showToast(e.message, "error"); } finally { setLoading(false); }
   }, [restaurant]);
-  useEffect(() => { load(); const i = setInterval(load, 8000); return () => clearInterval(i); }, [load]);
+  useEffect(() => { load(); const i = setInterval(load, 30000); return () => clearInterval(i); }, [load, liveTick]);
   const loadItems = async (orderId) => {
     if (expandedId === orderId) { setExpandedId(null); return; }
     try { if (!orderItems[orderId]) { const items = await sbFetch(`orders_itens?order_id=eq.${orderId}&select=*`); setOrderItems(prev => ({ ...prev, [orderId]: items || [] })); } setExpandedId(orderId); } catch (e) { showToast(e.message, "error"); }
@@ -1151,14 +1237,14 @@ function OrdersTab({ restaurant, showToast, onPendingCount }) {
   );
 }
 
-function WaitersTab({ restaurant, showToast, onCountChange }) {
+function WaitersTab({ restaurant, showToast, onCountChange, liveTick }) {
   const [calls, setCalls] = useState([]); const [loading, setLoading] = useState(true);
   const load = useCallback(async () => {
-    if (!restaurant) return; setLoading(true);
+    if (!restaurant) return;
     try { const c = await sbFetch(`chamadas_garcom?restaurant_id=eq.${restaurant.id}&select=*&order=created_at.desc&limit=50`); setCalls(c || []); onCountChange?.((c || []).filter(x => x.status === "pendente").length); }
     catch (e) { showToast(e.message, "error"); } finally { setLoading(false); }
   }, [restaurant]);
-  useEffect(() => { load(); const i = setInterval(load, 6000); return () => clearInterval(i); }, [load]);
+  useEffect(() => { load(); const i = setInterval(load, 30000); return () => clearInterval(i); }, [load, liveTick]);
   const resolve = async (id) => { try { await sbFetch(`chamadas_garcom?id=eq.${id}`, { method: "PATCH", body: JSON.stringify({ status: "atendido" }) }); showToast("Marcado como atendido!"); load(); } catch (e) { showToast(e.message, "error"); } };
   const pendentes = calls.filter(c => c.status === "pendente");
   const atendidas = calls.filter(c => c.status === "atendido");
@@ -1310,6 +1396,7 @@ export default function App() {
   const [tab, setTab] = useState("dashboard"); const [toast, setToast] = useState(null);
   const [loading, setLoading] = useState(true); const [pendingCount, setPendingCount] = useState(0);
   const [waiterCount, setWaiterCount] = useState(0); const [liveNotifications, setLiveNotifications] = useState([]);
+  const [liveTick, setLiveTick] = useState(0);
   const prevScansRef = useState({})[0]; const prevWaiterIdsRef = useState(new Set())[0];
 
   const showToast = useCallback((msg, type = "success") => setToast({ msg, type, key: Date.now() }), []);
@@ -1377,9 +1464,51 @@ export default function App() {
 
   useEffect(() => {
     if (!restaurant) return;
-    const i = setInterval(() => { checkMesaScans(restaurant); checkWaiterCalls(restaurant); }, 8000);
+    const i = setInterval(() => { checkMesaScans(restaurant); checkWaiterCalls(restaurant); }, 30000); // reserva caso o tempo real falhe
     return () => clearInterval(i);
   }, [restaurant, checkMesaScans, checkWaiterCalls]);
+
+  // ── Tempo real (WebSocket): pedidos, scans de mesa e chamadas ao garçom aparecem na hora ──
+  useEffect(() => {
+    if (!restaurant) return;
+    const rid = restaurant.id;
+    const horaDe = (d) => new Date(d || Date.now()).toLocaleTimeString("pt-PT", { hour: "2-digit", minute: "2-digit" });
+    const notificar = (n, ms) => {
+      const id = Date.now() + Math.random();
+      setLiveNotifications(list => [...list, { id, ...n }]);
+      setTimeout(() => setLiveNotifications(list => list.filter(x => x.id !== id)), ms);
+    };
+    const recontarPendentes = async () => {
+      try { const pend = await sbFetch(`orders?restaurant_id=eq.${rid}&status=eq.pending&select=id`); setPendingCount((pend || []).length); } catch (e) {}
+    };
+    const client = createClient(SB_URL, SB_KEY, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } });
+    if (SB_TOKEN) client.realtime.setAuth(SB_TOKEN);
+    const filter = `restaurant_id=eq.${rid}`;
+    const channel = client.channel(`painel-${rid}`)
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "orders", filter }, (payload) => {
+        const o = payload.new;
+        notificar({ type: "order", mesa: o.table_number, cliente: o.customer_name, total: o.total, hora: horaDe(o.created_at) }, 12000);
+        tocarSom(); setLiveTick(t => t + 1); recontarPendentes();
+      })
+      .on("postgres_changes", { event: "UPDATE", schema: "public", table: "orders", filter }, () => { setLiveTick(t => t + 1); recontarPendentes(); })
+      .on("postgres_changes", { event: "UPDATE", schema: "public", table: "mesas", filter }, (payload) => {
+        const m = payload.new;
+        if (m.last_scan && prevScansRef[m.id] !== m.last_scan) {
+          prevScansRef[m.id] = m.last_scan;
+          notificar({ type: "scan", mesa: m.table_number, hora: horaDe(m.last_scan) }, 8000);
+        }
+      })
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "chamadas_garcom", filter }, (payload) => {
+        const c = payload.new;
+        if (!prevWaiterIdsRef.has(c.id)) {
+          prevWaiterIdsRef.add(c.id);
+          notificar({ type: "waiter", mesa: c.table_number, hora: horaDe(c.created_at) }, 10000);
+          tocarSom(); setWaiterCount(n => n + 1); setLiveTick(t => t + 1);
+        }
+      })
+      .subscribe();
+    return () => { client.removeChannel(channel); client.realtime.disconnect(); };
+  }, [restaurant]);
 
   if (loading) return <><style>{FONTS}</style><div style={{ minHeight: "100vh", background: C.bg, display: "flex", alignItems: "center", justifyContent: "center" }}><Spinner /></div></>;
   if (!user) return <><style>{FONTS}</style><AuthPage onLogin={handleLogin} showToast={showToast} />{toast && <Toast key={toast.key} msg={toast.msg} type={toast.type} onClose={() => setToast(null)} />}</>;
@@ -1391,12 +1520,12 @@ export default function App() {
       <div style={{ fontFamily: "Inter, sans-serif", background: C.bg, minHeight: "100vh", color: C.textMain }}>
         <Sidebar tab={tab} setTab={setTab} restaurant={restaurant} onLogout={handleLogout} pendingCount={pendingCount} waiterCount={waiterCount} />
         <main style={{ marginLeft: 210, padding: "32px 36px", minHeight: "100vh" }}>
-          {tab === "dashboard" && <DashboardTab restaurant={restaurant} pendingCount={pendingCount} waiterCount={waiterCount} />}
+          {tab === "dashboard" && <DashboardTab restaurant={restaurant} pendingCount={pendingCount} waiterCount={waiterCount} liveTick={liveTick} />}
           {tab === "menu" && <MenuTab restaurant={restaurant} showToast={showToast} />}
           {tab === "categories" && <CategoriesTab restaurant={restaurant} showToast={showToast} />}
           {tab === "mesas" && <MesasTab restaurant={restaurant} showToast={showToast} />}
-          {tab === "orders" && <OrdersTab restaurant={restaurant} showToast={showToast} onPendingCount={setPendingCount} />}
-          {tab === "waiters" && <WaitersTab restaurant={restaurant} showToast={showToast} onCountChange={setWaiterCount} />}
+          {tab === "orders" && <OrdersTab restaurant={restaurant} showToast={showToast} onPendingCount={setPendingCount} liveTick={liveTick} />}
+          {tab === "waiters" && <WaitersTab restaurant={restaurant} showToast={showToast} onCountChange={setWaiterCount} liveTick={liveTick} />}
           {tab === "relatorios" && <RelatoriosTab restaurant={restaurant} showToast={showToast} />}
           {tab === "arquivo-pedidos" && <ArquivoPedidosTab restaurant={restaurant} showToast={showToast} />}
           {tab === "arquivo-relatorios" && <ArquivoRelatoriosTab restaurant={restaurant} showToast={showToast} />}
