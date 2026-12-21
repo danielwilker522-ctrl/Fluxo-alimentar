@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { createClient } from "@supabase/supabase-js";
+import QRCode from "qrcode";
 
 const SB_URL = "https://qwqeqlrcfmktoktljolg.supabase.co";
 const SB_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InF3cWVxbHJjZm1rdG9rdGxqb2xnIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODEzMzEwMjYsImV4cCI6MjA5NjkwNzAyNn0.v5Jgg_-C_cuTjNU2HkX4Ixcxqy5-SZUzwpidmJzCFsA";
@@ -1113,9 +1114,65 @@ function CategoriesTab({ restaurant, showToast }) {
   );
 }
 
+// ── QR codes das mesas: abrem o menu dos clientes já ligado ao restaurante e à mesa ──
+const MENU_CLIENTE_URL = "https://foodflowcliente.vercel.app/";
+const linkMesa = (restaurantId, numeroMesa) => `${MENU_CLIENTE_URL}?r=${restaurantId}&mesa=${numeroMesa}`;
+const gerarQR = (texto, largura = 700) => QRCode.toDataURL(texto, { width: largura, margin: 2, errorCorrectionLevel: "M", color: { dark: "#111827", light: "#FFFFFF" } });
+
+function imprimirQRs(restaurantNome, lista) {
+  const esc = (v) => String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  const cartoes = lista.map(m => `<div class="card"><div class="rest">${esc(restaurantNome)}</div><div class="mesa">Mesa ${esc(m.numero)}</div><img src="${m.qr}" alt="QR Mesa ${esc(m.numero)}"/><div class="txt">Escaneie para ver o menu<br/>e fazer o seu pedido</div><div class="foot">FoodFlow</div></div>`).join("");
+  const html = `<!DOCTYPE html><html><head><meta charset="UTF-8"><title>QR Codes - ${esc(restaurantNome)}</title><style>
+@page{size:A4;margin:10mm}*{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+body{margin:0;font-family:Arial,sans-serif;color:#111827}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:8mm}
+.card{border:2px solid #D4AF37;border-radius:14px;padding:10mm 6mm;text-align:center;break-inside:avoid;height:128mm;display:flex;flex-direction:column;align-items:center;justify-content:center}
+.rest{font-size:13px;font-weight:700;letter-spacing:1.5px;text-transform:uppercase;color:#B8860B}
+.mesa{font-size:34px;font-weight:900;margin:4px 0 8px}
+img{width:62mm;height:62mm}
+.txt{margin-top:8px;font-size:13px;color:#374151;line-height:1.4}
+.foot{margin-top:10px;font-size:10px;color:#9ca3af;letter-spacing:1px}
+@media screen{body{padding:20px;max-width:800px;margin:0 auto}}
+</style></head><body><div class="grid">${cartoes}</div></body></html>`;
+  const win = window.open("", "_blank");
+  if (!win) { alert("Permita pop-ups neste site para imprimir."); return; }
+  win.document.write(html); win.document.close(); win.focus();
+  setTimeout(() => win.print(), 600);
+}
+
+function QRModal({ mesa, restaurant, onClose, showToast }) {
+  const [qr, setQr] = useState("");
+  const link = linkMesa(restaurant.id, mesa.table_number);
+  useEffect(() => { gerarQR(link).then(setQr).catch(() => showToast("Não foi possível gerar o QR", "error")); }, [link]);
+  const copiar = async () => { try { await navigator.clipboard.writeText(link); showToast("Link copiado!"); } catch (e) { showToast("Não foi possível copiar", "error"); } };
+  return (
+    <div onClick={onClose} style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,.7)", zIndex: 1000, display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
+      <div onClick={e => e.stopPropagation()} style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 18, padding: 26, width: "100%", maxWidth: 380, textAlign: "center" }}>
+        <h3 style={{ margin: "0 0 2px", fontSize: 18, fontWeight: 800, color: C.textMain }}>Mesa {mesa.table_number}</h3>
+        <p style={{ margin: "0 0 16px", fontSize: 12, color: C.textSub }}>{restaurant.nome}</p>
+        <div style={{ background: "#fff", borderRadius: 14, padding: 10, display: "inline-block", minWidth: 220, minHeight: 220 }}>
+          {qr ? <img src={qr} alt="QR code" style={{ width: 220, height: 220, display: "block" }} /> : <div style={{ width: 220, height: 220 }} />}
+        </div>
+        <p onClick={copiar} title="Copiar link" style={{ margin: "14px 0 16px", fontSize: 11, color: C.textMuted, wordBreak: "break-all", cursor: "pointer" }}>{link}</p>
+        <div style={{ display: "flex", gap: 8, justifyContent: "center", flexWrap: "wrap" }}>
+          <a href={qr} download={`qr-mesa-${mesa.table_number}.png`} style={{ textDecoration: "none" }}><Btn variant="primary" size="sm" disabled={!qr}>Descarregar</Btn></a>
+          <Btn variant="dark" size="sm" disabled={!qr} onClick={() => imprimirQRs(restaurant.nome, [{ numero: mesa.table_number, qr }])}>Imprimir</Btn>
+          <Btn variant="ghost" size="sm" onClick={onClose}>Fechar</Btn>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function MesasTab({ restaurant, showToast }) {
   const [mesas, setMesas] = useState([]); const [loading, setLoading] = useState(true);
   const [num, setNum] = useState(""); const [cap, setCap] = useState(""); const [saving, setSaving] = useState(false);
+  const [qrMesa, setQrMesa] = useState(null); const [imprimindo, setImprimindo] = useState(false);
+  const imprimirTodos = async () => {
+    if (!mesas.length) return; setImprimindo(true);
+    try { const lista = await Promise.all(mesas.map(async m => ({ numero: m.table_number, qr: await gerarQR(linkMesa(restaurant.id, m.table_number)) }))); imprimirQRs(restaurant.nome, lista); }
+    catch (e) { showToast("Não foi possível gerar os QR", "error"); } finally { setImprimindo(false); }
+  };
   const load = useCallback(async () => {
     if (!restaurant) return; setLoading(true);
     try { const m = await sbFetch(`mesas?restaurant_id=eq.${restaurant.id}&select=*&order=table_number.asc`); setMesas(m || []); } catch (e) { showToast(e.message, "error"); } finally { setLoading(false); }
@@ -1135,7 +1192,10 @@ function MesasTab({ restaurant, showToast }) {
       <Card style={{ padding: 24, marginBottom: 18 }}>
         <h3 style={{ margin: "0 0 16px", fontSize: 15, fontWeight: 700, color: C.textMain }}>Nova Mesa</h3>
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14 }}><Input label="Número" value={num} onChange={setNum} placeholder="Ex: 1" type="number" /><Input label="Capacidade" value={cap} onChange={setCap} placeholder="Ex: 4" type="number" /></div>
-        <Btn variant="primary" icon="plus" onClick={save} disabled={saving} style={{ marginTop: 14 }}>{saving ? "A guardar..." : "Criar Mesa"}</Btn>
+        <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginTop: 14 }}>
+          <Btn variant="primary" icon="plus" onClick={save} disabled={saving}>{saving ? "A guardar..." : "Criar Mesa"}</Btn>
+          {mesas.length > 0 && <Btn variant="outline" icon="scan" onClick={imprimirTodos} disabled={imprimindo}>{imprimindo ? "A gerar..." : "Imprimir todos os QR"}</Btn>}
+        </div>
       </Card>
       {loading ? <Spinner /> : mesas.length === 0 ? <Card style={{ padding: 60, textAlign: "center" }}><Icon name="chair" size={34} color={C.textMuted} /><p style={{ color: C.textSub, marginTop: 12 }}>Nenhuma mesa</p></Card> : (
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(160px, 1fr))", gap: 12 }}>
@@ -1146,6 +1206,7 @@ function MesasTab({ restaurant, showToast }) {
               <p style={{ margin: "0 0 8px", fontSize: 12, color: C.textSub }}>👥 {m.capacity}</p>
               <Badge color={sColor(m.status)}>{sLabel(m.status)}</Badge>
               <div style={{ display: "flex", gap: 6, marginTop: 12, justifyContent: "center" }}>
+                <Btn variant="dark" size="sm" onClick={() => setQrMesa(m)}><Icon name="scan" size={13} color={C.gold} /></Btn>
                 <Btn variant="dark" size="sm" onClick={() => toggle(m)} style={{ fontSize: 11 }}>🔄</Btn>
                 <Btn variant="danger" size="sm" onClick={() => del(m.id)}><Icon name="trash" size={12} color={C.danger} /></Btn>
               </div>
@@ -1153,6 +1214,7 @@ function MesasTab({ restaurant, showToast }) {
           ))}
         </div>
       )}
+      {qrMesa && <QRModal mesa={qrMesa} restaurant={restaurant} onClose={() => setQrMesa(null)} showToast={showToast} />}
     </div>
   );
 }
